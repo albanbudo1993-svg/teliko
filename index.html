@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="el">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Παρουσίες & Μεροκάματα</title>
+<style>
+body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;margin:0;background:#f2f2f7}
+.banner{background:black;color:white;font-size:24px;font-weight:bold;padding:12px;text-align:center;position:sticky;top:0}
+#dateHeader{text-align:center;margin:6px;font-size:18px}
+.container{padding:10px}
+.employee{background:white;margin-bottom:8px;padding:12px;display:flex;justify-content:space-between;align-items:center;border-radius:8px}
+.employee span{font-weight:600}
+button{border:none;padding:8px 12px;border-radius:8px;font-weight:bold;cursor:pointer}
+.present{background:#34c759;color:white}
+.absent{background:#ff3b30;color:white}
+.infoBtn{background:#ff9500;color:white}
+.salaryBtn{background:#5856d6;color:white}
+.manageBtn{background:#007aff;color:white}
+.addBtn{background:#34c759;color:white}
+.topControls,.footer{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+select,input{padding:10px;border-radius:8px;width:100%}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{border-bottom:1px solid #ccc;padding:6px;text-align:center}
+th{background:#333;color:white}
+.presentCell{color:#34c759;font-weight:bold}
+.absentCell{color:#ff3b30;font-weight:bold}
+/* MODAL */
+#modalOverlay{position:fixed;inset:0;background:rgba(0,0,0,.5);display:none;align-items:center;justify-content:center;z-index:999}
+.modal{background:white;width:90%;max-width:520px;max-height:80vh;overflow:auto;border-radius:12px;padding:15px;position:relative}
+.closeBtn{position:absolute;top:8px;right:8px;background:#ff3b30;color:white;border-radius:50%;width:30px;height:30px}
+</style>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+</head>
+<body>
+<div class="banner">BUDOS CONSTRUCTION</div>
+<div id="dateHeader"></div>
+<div class="container">
+  <div class="topControls">
+    <select id="dateSelect"></select>
+    <select id="monthSelect"></select>
+  </div>
+  <div id="list"></div>
+  <div class="footer">
+    <button class="manageBtn" onclick="openStaffManager()">👥 Διαχείριση Προσωπικού</button>
+    <button class="manageBtn" onclick="exportPDF()">📄 Export PDF</button>
+    <button class="manageBtn" onclick="showMonthSummary()">📊 Σύνολο Μήνα</button>
+  </div>
+</div>
+
+<div id="modalOverlay">
+  <div class="modal">
+    <button class="closeBtn" onclick="closeModal()">✖</button>
+    <div id="modalContent"></div>
+  </div>
+</div>
+
+<script>
+const STORAGE_KEY="attendanceApp";
+let state=JSON.parse(localStorage.getItem(STORAGE_KEY))||{
+  employees:[
+    {name:"Alban",wage:50,deletedFrom:null},
+    {name:"Turi",wage:50,deletedFrom:null}
+  ],
+  data:{}
+};
+let employees=state.employees;
+let data=state.data;
+
+function save(){localStorage.setItem(STORAGE_KEY,JSON.stringify({employees,data}))}
+function today(){return new Date().toISOString().slice(0,10)}
+function formatDate(d){return new Date(d).toLocaleDateString("el-GR")}
+function dayName(d){return["Κυριακή","Δευτέρα","Τρίτη","Τετάρτη","Πέμπτη","Παρασκευή","Σάββατο"][new Date(d).getDay()]}
+function isActive(emp,date){return !emp.deletedFrom || date < emp.deletedFrom}
+
+/* INIT - Fill all days from 1/2/2026 */
+function init(){
+  const start=new Date("2026-02-01");
+  const end=new Date();
+  for(let d=new Date(start);d<=end;d.setDate(d.getDate()+1)){
+    const str=d.toISOString().slice(0,10);
+    if(!data[str]) data[str]={};
+    employees.forEach(e=>{
+      if(data[str][e.name]===undefined) data[str][e.name]=false;
+    });
+  }
+  save(); loadDates(); loadMonths(); render(today());
+}
+init();
+
+function loadDates(){
+  dateSelect.innerHTML="";
+  Object.keys(data).sort().reverse().forEach(d=>{
+    dateSelect.innerHTML+=`<option value="${d}">${formatDate(d)} - ${dayName(d)}</option>`;
+  });
+  dateSelect.onchange=()=>render(dateSelect.value);
+}
+
+function loadMonths(){
+  monthSelect.innerHTML="";
+  const months={};
+  Object.keys(data).forEach(d=>months[d.slice(0,7)]=1);
+  Object.keys(months).sort().forEach(m=>{
+    const [y,mo]=m.split("-");
+    const monthNames=["Ιανουάριος","Φεβρουάριος","Μάρτιος","Απρίλιος","Μάιος","Ιούνιος","Ιούλιος","Αύγουστος","Σεπτέμβριος","Οκτώβριος","Νοέμβριος","Δεκέμβριος"];
+    monthSelect.innerHTML+=`<option value="${m}">${monthNames[parseInt(mo)-1]} ${y}</option>`;
+  });
+}
+
+function render(date){
+  dateHeader.innerText=`Παρουσίες ${formatDate(date)} - ${dayName(date)}`;
+  list.innerHTML="";
+  employees.filter(e=>isActive(e,date)).forEach(e=>{
+    const p=data[date][e.name];
+    list.innerHTML+=`
+      <div class="employee">
+        <span>${e.name}</span>
+        <div>
+          <button class="${p?"present":"absent"}" onclick="toggle('${date}','${e.name}')">${p?"Παρών":"Απών"}</button>
+          <button class="infoBtn" onclick="showMonthlyInfo('${e.name}')">ℹ️</button>
+          <button class="salaryBtn" onclick="showSalary('${e.name}')">💰</button>
+        </div>
+      </div>`;
+  });
+}
+
+function toggle(d,n){data[d][n]=!data[d][n]; save(); render(d);}
+function openModal(h){modalContent.innerHTML=h; modalOverlay.style.display="flex";}
+function closeModal(){modalOverlay.style.display="none";}
+
+/* STAFF MANAGER */
+function openStaffManager(){
+  let h=`<h3>Διαχείριση Προσωπικού</h3><button class="addBtn" onclick="openAddEmployee()">➕ Προσθήκη</button><hr>`;
+  employees.forEach(e=>{
+    h+=`<div style="display:flex;justify-content:space-between;margin-bottom:6px">
+      <span><b>${e.name}</b> (€${e.wage})</span>
+      <div>
+        <button onclick="openEditEmployee('${e.name}')">✏️</button>
+        ${e.deletedFrom?`<button onclick="restoreEmployee('${e.name}')">♻️ Επαναφορά</button>`:
+        `<button onclick="deleteEmployee('${e.name}')">🗑️</button>`}
+      </div>
+    </div>`;
+  });
+  openModal(h);
+}
+
+function openAddEmployee(){
+  openModal(`<h3>➕ Προσθήκη Προσωπικού</h3>
+    <input id="newName" placeholder="Όνομα">
+    <input id="newWage" type="number" placeholder="Ημερομίσθιο (€)">
+    <div style="margin-top:10px;display:flex;gap:8px">
+      <button class="addBtn" onclick="saveNewEmployee()">💾 Αποθήκευση</button>
+      <button onclick="openStaffManager()">❌ Ακύρωση</button>
+    </div>`);
+}
+
+function saveNewEmployee(){
+  const name=newName.value.trim();
+  const wage=parseFloat(newWage.value);
+  if(!name||!wage){alert("Συμπλήρωσε όλα τα πεδία");return;}
+  employees.push({name,wage,deletedFrom:null});
+  Object.keys(data).forEach(d=>{
+    if(data[d][name]===undefined) data[d][name]=false;
+  });
+  save(); openStaffManager(); render(dateSelect.value);
+}
+
+function openEditEmployee(oldName){
+  const emp=employees.find(e=>e.name===oldName);
+  openModal(`<h3>✏️ Επεξεργασία Προσωπικού</h3>
+    <input id="editName" value="${emp.name}">
+    <input id="editWage" type="number" value="${emp.wage}">
+    <div style="margin-top:10px;display:flex;gap:8px">
+      <button class="addBtn" onclick="saveEditEmployee('${oldName}')">💾 Αποθήκευση</button>
+      <button onclick="openStaffManager()">❌ Ακύρωση</button>
+    </div>`);
+}
+
+function saveEditEmployee(oldName){
+  const emp=employees.find(e=>e.name===oldName);
+  const newName=editName.value.trim();
+  const newWage=parseFloat(editWage.value);
+  if(!newName||!newWage){alert("Συμπλήρωσε όλα τα πεδία");return;}
+  Object.keys(data).forEach(d=>{
+    if(data[d][oldName]!==undefined){
+      data[d][newName]=data[d][oldName];
+      if(newName!==oldName) delete data[d][oldName];
+    }
+  });
+  emp.name=newName; emp.wage=newWage;
+  save(); openStaffManager(); render(dateSelect.value);
+}
+
+function deleteEmployee(name){
+  if(!confirm("Διαγραφή από σήμερα και μετά;")) return;
+  employees.find(e=>e.name===name).deletedFrom=today();
+  save(); openStaffManager(); render(dateSelect.value);
+}
+
+function restoreEmployee(name){
+  const emp=employees.find(e=>e.name===name);
+  emp.deletedFrom=null;
+  save(); openStaffManager(); render(dateSelect.value);
+}
+
+/* INFO */
+function showMonthlyInfo(name){
+  const emp=employees.find(e=>e.name===name);
+  const [y,m]=monthSelect.value.split("-");
+  const days=new Date(y,m,0).getDate();
+  function build(from,to){
+    let t=`<table><tr><th>Ημερομηνία</th><th>Ημέρα</th><th>Κατάσταση</th></tr>`;
+    for(let d=from;d<=to&&d<=days;d++){
+      const dd=String(d).padStart(2,"0");
+      const ds=`${y}-${m}-${dd}`;
+      if(!data[ds]||(emp.deletedFrom&&ds>=emp.deletedFrom)) continue;
+      const p=data[ds][name];
+      t+=`<tr><td>${dd}/${m}/${y}</td><td>${dayName(ds)}</td>
+      <td class="${p?"presentCell":"absentCell"}">${p?"Παρών":"Απών"}</td></tr>`;
+    }
+    return t+"</table>";
+  }
+  openModal(`<h3>${name}</h3><h4>1–15</h4>${build(1,15)}<h4>16–${days}</h4>${build(16,days)}`);
+}
+
+/* SALARY */
+function showSalary(name){
+  const emp=employees.find(e=>e.name===name);
+  const [y,m]=monthSelect.value.split("-");
+  const days=new Date(y,m,0).getDate();
+  let p1=0,p2=0;
+  for(let d=1;d<=days;d++){
+    const ds=`${y}-${m}-${String(d).padStart(2,"0")}`;
+    if(!data[ds]||!data[ds][name]||(emp.deletedFrom&&ds>=emp.deletedFrom)) continue;
+    d<=15?p1++:p2++;
+  }
+  openModal(`<h3>${name}</h3>
+    <p>1–15: ${p1} μέρες → €${p1*emp.wage}</p>
+    <p>16–${days}: ${p2} μέρες → €${p2*emp.wage}</p>
+    <hr><b>Σύνολο €${(p1+p2)*emp.wage}</b>`);
+}
+
+/* MONTH SUMMARY */
+function showMonthSummary(){
+  const [year, mo] = monthSelect.value.split("-");
+  const daysInMonth = new Date(year, mo, 0).getDate();
+  let html = `<h3>Σύνολο μήνα ${monthSelect.value}</h3>`;
+  html += `<table border="1" style="width:100%;border-collapse:collapse;text-align:center;">
+            <tr><th>Εργαζόμενος</th><th>1–15 μέρες</th><th>€ 1–15</th>
+            <th>16–${daysInMonth} μέρες</th><th>€ 16–${daysInMonth}</th><th>Σύνολο €</th></tr>`;
+  
+  employees.forEach(emp => {
+    if(emp.deletedFrom) return;
+    let p1=0, p2=0;
+    for(let d=1; d<=daysInMonth; d++){
+      const dd = String(d).padStart(2,"0");
+      const dateStr = `${year}-${mo}-${dd}`;
+      if(!data[dateStr] || !data[dateStr][emp.name]) continue;
+      if(d<=15) p1++; else p2++;
+    }
+    const total = p1+p2;
+    html += `<tr>
+      <td>${emp.name}</td>
+      <td>${p1}</td>
+      <td>€${p1*emp.wage}</td>
+      <td>${p2}</td>
+      <td>€${p2*emp.wage}</td>
+      <td>€${total*emp.wage}</td>
+    </tr>`;
+  });
+  html += `</table>`;
+  openModal(html);
+}
+
+/* PDF Export */
+function exportPDF(){
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF();
+  const month = monthSelect.value;
+  let yPos=10;
+  employees.forEach(emp=>{
+    doc.setFontSize(12);
+    doc.text(emp.name,10,yPos); yPos+=6;
+    const [year,mo]=month.split("-");
+    const days=new Date(year,mo,0).getDate();
+    let totalDays=0;
+    doc.setFontSize(10);
+    doc.text("1–15",10,yPos); yPos+=5;
+    for(let d=1;d<=15&&d<=days;d++){
+      const dd=String(d).padStart(2,"0");
+      const ds=`${year}-${mo}-${dd}`;
+      if(!data[ds]||(emp.deletedFrom&&ds>=emp.deletedFrom)) continue;
+      const p=data[ds][emp.name];
+      totalDays+=p?1:0;
+      doc.setTextColor(p?0:255, p?128:0,0);
+      doc.text(`${dd}/${mo}/${year}: ${p?"Paron":"Apon"}`,10,yPos); yPos+=5;
+    }
+    doc.text("16–"+days,10,yPos); yPos+=5;
+    for(let d=16;d<=days;d++){
+      const dd=String(d).padStart(2,"0");
+      const ds=`${year}-${mo}-${dd}`;
+      if(!data[ds]||(emp.deletedFrom&&ds>=emp.deletedFrom)) continue;
+      const p=data[ds][emp.name];
+      totalDays+=p?1:0;
+      doc.setTextColor(p?0:255, p?128:0,0);
+      doc.text(`${dd}/${mo}/${year}: ${p?"Paron":"Apon"}`,10,yPos); yPos+=5;
+    }
+    yPos+=5;
+    doc.setTextColor(0,0,0);
+    doc.text(`Σύνολο ημερών: ${totalDays} → €${totalDays*emp.wage}`,10,yPos); yPos+=10;
+    if(yPos>250){doc.addPage(); yPos=10;}
+  });
+  doc.save(`Παρουσίες_${month}.pdf`);
+}
+</script>
+</body>
+</html>
+
+
+
